@@ -1,9 +1,31 @@
 using WindexBar.Core.Refresh;
+using WindexBar.Core.Config;
 
 namespace WindexBar.Core.Tests;
 
 public sealed class JsonStateStoreTests
 {
+    [Fact]
+    public void MiniModePreferencePersistsImmediatelyWithoutChangingNormalWindowSize()
+    {
+        using var directory = new TemporaryDirectory();
+        var path = Path.Combine(directory.Path, "config.json");
+        var settings = new SettingsStore(new WindexBarConfigStore(path));
+        Assert.False(settings.Config.Window.MiniMode);
+        settings.Update(config =>
+        {
+            config.Window.ClientWidth = 265;
+            config.Window.ClientHeight = 334;
+            config.Window.MiniMode = true;
+        });
+        var restored = new SettingsStore(new WindexBarConfigStore(path));
+        Assert.True(restored.Config.Window.MiniMode);
+        Assert.Equal(265d, restored.Config.Window.ClientWidth);
+        Assert.Equal(334d, restored.Config.Window.ClientHeight);
+        restored.Update(config => config.Window.MiniMode = false);
+        Assert.False(new SettingsStore(new WindexBarConfigStore(path)).Config.Window.MiniMode);
+    }
+
     [Fact]
     public void WeeklyImpactStateRoundTripsWithoutLeavingTemporaryFiles()
     {

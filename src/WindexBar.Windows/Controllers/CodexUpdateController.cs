@@ -2,6 +2,7 @@ using WindexBar.Core.Config;
 using WindexBar.Core.Refresh;
 using WindexBar.Core.Updates;
 using WindexBar.Windows.Views;
+using WindexBar.Windows.Dialogs;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -14,7 +15,9 @@ internal sealed class CodexUpdateController
     private readonly SettingsStore _settingsStore;
     private readonly UsageStore _usageStore;
     private readonly CodexCliUpdateService _updateService;
-    private readonly Func<XamlRoot?> _xamlRootProvider;
+    private readonly Window _ownerWindow;
+    private readonly Func<double> _popupScaleProvider;
+    private Window? _activePopup;
     private readonly Func<string, string, string> _text;
     private readonly CancellationToken _cancellationToken;
     private readonly DispatcherTimer _codexCliDetectionTimer = new();
@@ -26,7 +29,8 @@ internal sealed class CodexUpdateController
         SettingsStore settingsStore,
         UsageStore usageStore,
         CodexCliUpdateService updateService,
-        Func<XamlRoot?> xamlRootProvider,
+        Window ownerWindow,
+        Func<double> popupScaleProvider,
         Func<string, string, string> text,
         CancellationToken cancellationToken)
     {
@@ -34,7 +38,8 @@ internal sealed class CodexUpdateController
         _settingsStore = settingsStore;
         _usageStore = usageStore;
         _updateService = updateService;
-        _xamlRootProvider = xamlRootProvider;
+        _ownerWindow = ownerWindow;
+        _popupScaleProvider = popupScaleProvider;
         _text = text;
         _cancellationToken = cancellationToken;
         _view.CheckCodexVersionButton.Click += OnCheckClicked;
@@ -167,6 +172,8 @@ internal sealed class CodexUpdateController
         }
 
         _disposed = true;
+        _activePopup?.Close();
+        _activePopup = null;
         _codexCliDetectionTimer.Stop();
         _codexCliDetectionTimer.Tick -= OnCodexCliDetectionTimerTick;
         _view.CheckCodexVersionButton.Click -= OnCheckClicked;
@@ -195,9 +202,15 @@ internal sealed class CodexUpdateController
             Opacity = 0.72,
             FontSize = 11
         });
-        var progress = CreateDialog(_text("Updating Codex CLI", "Codex CLI 업데이트 중"), content);
-        var progressOperation = progress.ShowAsync();
-        await Task.Yield();
+        var progress = CodexUpdatePopup.Create(
+            _ownerWindow, _popupScaleProvider(),
+            _text("Updating Codex CLI", "Codex CLI 업데이트 중"), content);
+        _activePopup = progress;
+        progress.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activePopup, progress)) _activePopup = null;
+        };
+        progress.Activate();
 
         CodexUpdateResult? result = null;
         Exception? updateError = null;
@@ -215,9 +228,14 @@ internal sealed class CodexUpdateController
         }
         finally
         {
-            progress.Hide();
-            await progressOperation;
+            if (ReferenceEquals(_activePopup, progress))
+            {
+                _activePopup = null;
+                progress.Close();
+            }
         }
+
+        if (_disposed || _cancellationToken.IsCancellationRequested) return;
 
         if (updateError is not null)
         {
@@ -322,17 +340,21 @@ internal sealed class CodexUpdateController
         UpdateCommandPreview();
     }
 
-    private ContentDialog CreateDialog(string title, UIElement content) => new()
-    {
-        Title = title,
-        Content = content,
-        XamlRoot = _xamlRootProvider()
-    };
-
     private async Task ShowMessageAsync(string title, string message)
     {
-        var dialog = CreateDialog(title, new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
-        dialog.CloseButtonText = _text("Close", "닫기");
-        await dialog.ShowAsync();
+        if (_disposed || _cancellationToken.IsCancellationRequested) return;
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var popup = CodexUpdatePopup.Create(
+            _ownerWindow, _popupScaleProvider(), title,
+            new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+            _text("Close", "닫기"));
+        _activePopup = popup;
+        popup.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activePopup, popup)) _activePopup = null;
+            completion.TrySetResult();
+        };
+        popup.Activate();
+        await completion.Task;
     }
 }

@@ -33,6 +33,16 @@ public sealed partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr window);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ScreenPoint { public int X; public int Y; }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out ScreenPoint point);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref uint value, int size);
+
     private readonly UsageStore _usageStore;
     private readonly SettingsStore _settingsStore;
     private readonly WinUiDispatcherQueue _dispatcher;
@@ -57,6 +67,15 @@ public sealed partial class MainWindow : Window
     private TitleBarControl TitleBar = null!;
     private Grid ContentRootGrid = null!;
     private HudViewControl HudView = null!;
+    private MiniViewControl MiniView = null!;
+    private bool _isMiniMode;
+    private double _normalWidth;
+    private double _normalHeight;
+    private ScreenPoint? _miniDragStart;
+    private PointInt32 _miniDragWindowStart;
+    private double _miniClientHeight;
+    private readonly MiniWindowFrame _miniFrame = new();
+
     private SessionsViewControl SessionsView = null!;
     private CreditsViewControl CreditsView = null!;
     private StyleViewControl StyleView = null!;
@@ -128,7 +147,8 @@ public sealed partial class MainWindow : Window
             _settingsStore,
             _usageStore,
             codexCliUpdateService,
-            () => RootLayout.XamlRoot,
+            this,
+            () => PopupScale,
             Text,
             _lifetimeCancellation.Token);
         _settingsController = new SettingsController(
@@ -137,7 +157,7 @@ public sealed partial class MainWindow : Window
             _codexUpdateController,
             ShowHudView);
 
-        _gaugeAnimator.SetPrimaryBars(HudView.CurrentGauge, HudView.WeeklyGauge);
+        _gaugeAnimator.SetPrimaryBars(HudView.CurrentGauge, HudView.WeeklyGauge, MiniView.CurrentGauge, MiniView.WeeklyGauge);
         _gaugeAnimator.SetPreview(
             StyleView.PreviewGauge,
             ReadStyleSelection,
@@ -181,9 +201,11 @@ public sealed partial class MainWindow : Window
         };
 
         UpdateState();
+        if (_settingsStore.Config.Window.MiniMode) ShowMiniView();
     }
 
     internal bool HasOpenAppUpdatePrompt => _appUpdatePromptWindow is not null;
+    internal bool IsMiniMode => _isMiniMode;
     internal bool HasCompletedStartup { get; private set; }
     internal event EventHandler? StartupCompleted;
 
@@ -217,6 +239,45 @@ public sealed partial class MainWindow : Window
         _scrollBarManager.Attach(HudView.ScrollViewer);
         ContentRootGrid.Children.Add(HudView);
 
+        MiniView = new MiniViewControl { Visibility = Visibility.Collapsed };
+        ContentRootGrid.Children.Add(MiniView);
+        MiniView.PointerPressed += (_, args) =>
+        {
+            if (MiniView.IsExitActionVisible || !args.GetCurrentPoint(MiniView).Properties.IsLeftButtonPressed) return;
+            args.Handled = true;
+            if (!GetCursorPos(out var cursor)) return;
+            MiniView.HideExitAction();
+            _miniDragWindowStart = AppWindow.Position;
+            _miniDragStart = cursor;
+            if (!MiniView.CapturePointer(args.Pointer)) _miniDragStart = null;
+        };
+        MiniView.PointerMoved += (_, args) =>
+        {
+            if (_miniDragStart is not { } start) return;
+            if (!GetCursorPos(out var cursor)) return;
+            // Screen coordinates and a fixed origin avoid feedback from the moving window.
+            var position = new PointInt32(
+                _miniDragWindowStart.X + cursor.X - start.X,
+                _miniDragWindowStart.Y + cursor.Y - start.Y);
+            if (position.X != AppWindow.Position.X || position.Y != AppWindow.Position.Y)
+                AppWindow.Move(position);
+            args.Handled = true;
+        };
+        MiniView.PointerReleased += (_, args) =>
+        {
+            _miniDragStart = null;
+            MiniView.ReleasePointerCapture(args.Pointer);
+        };
+        MiniView.PointerCaptureLost += (_, _) => _miniDragStart = null;
+        MiniView.ExitRequested += (_, _) => SetMiniModePreference(false);
+        MiniView.QuitRequested += (_, _) => App.Current.Shutdown();
+        MiniView.RightTapped += (_, args) =>
+        {
+            _miniDragStart = null;
+            MiniView.ToggleExitAction(Text("Exit mini mode", "미니 모드 해제"), Text("Quit WindexBar", "WindexBar 완전 종료"));
+            args.Handled = true;
+        };
+
         SessionsView = new SessionsViewControl(CreateQuitButton())
         {
             Visibility = Visibility.Collapsed
@@ -249,6 +310,8 @@ public sealed partial class MainWindow : Window
 
         StyleView = new StyleViewControl(CreateQuitButton()) { Visibility = Visibility.Collapsed };
         StyleView.HomeRequested += (_, _) => ShowHudView();
+        StyleView.MiniModeToggle.Button.Click += (_, _) =>
+            SetMiniModePreference(StyleView.MiniModeToggle.Button.IsChecked == true);
         StyleView.ColorButton.Click += (_, _) => ShowGaugeColorWindow();
         StyleView.ThicknessComboBox.SelectionChanged += (_, _) => ApplyStylePreview();
         StyleView.AnimationComboBox.SelectionChanged += (_, _) => ApplyStylePreview();
@@ -342,9 +405,55 @@ public sealed partial class MainWindow : Window
 
     public void ShowHudView()
     {
-        ShowContentView(HudView);
+        ShowContentView(_settingsStore.Config.Window.MiniMode ? MiniView : HudView);
         RootLayout.Focus(FocusState.Programmatic);
         UpdateState();
+    }
+
+    private void ShowMiniView()
+    {
+        ShowContentView(MiniView);
+        UpdateState();
+    }
+
+    private void SetMiniModePreference(bool enabled)
+    {
+        _settingsStore.Update(config => config.Window.MiniMode = enabled);
+        ShowHudView();
+    }
+
+    private void ApplyMiniMode(bool enabled)
+    {
+        if (_isMiniMode == enabled) return;
+        if (enabled) _miniFrame.Capture(WinRT.Interop.WindowNative.GetWindowHandle(this));
+        // Disable the extended native caption before removing its frame and hit-test regions.
+        SetTitleBar(null);
+        ExtendsContentIntoTitleBar = !enabled;
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.Restore();
+            presenter.IsResizable = !enabled;
+            presenter.IsMaximizable = !enabled;
+            presenter.SetBorderAndTitleBar(hasBorder: !enabled, hasTitleBar: false);
+        }
+        if (enabled)
+        {
+            _normalWidth = _settingsStore.Config.Window.ClientWidth ?? HudClientWidth;
+            _normalHeight = _settingsStore.Config.Window.ClientHeight ?? ContentClientHeight;
+        }
+        _isMiniMode = enabled;
+        TitleBar.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+        RootLayout.RowDefinitions[0].Height = new GridLength(enabled ? 0 : TitleBarClientHeight);
+        ContentRootGrid.Padding = enabled ? new Thickness(0) : new Thickness(10, 0, 10, 10);
+        SetTitleBar(enabled ? null : TitleBar.DragRegion);
+        uint borderColor = enabled ? 0xFFFFFFFEu : 0xFFFFFFFFu;
+        _ = DwmSetWindowAttribute(WinRT.Interop.WindowNative.GetWindowHandle(this), 34, ref borderColor, sizeof(uint));
+        _miniFrame.Apply(WinRT.Interop.WindowNative.GetWindowHandle(this), enabled);
+        _sidebarController.IsSuppressed = enabled;
+        _sidebarController.CloseModeLockedNotice();
+        _sidebarController.ApplySideBarLayout();
+        _miniClientHeight = MiniView.ClientHeight;
+        ResizeClientToEffectiveSize(enabled ? 220 : _normalWidth, enabled ? _miniClientHeight : _normalHeight);
     }
 
     public void ShowCreditsView()
@@ -366,6 +475,7 @@ public sealed partial class MainWindow : Window
             closeGaugeColor: false,
             beforeShow: () =>
             {
+                StyleView.MiniModeToggle.Button.IsChecked = _settingsStore.Config.Window.MiniMode;
                 SelectStyleOption(GaugeThicknessComboBox, _settingsStore.Config.Style.GaugeThickness);
                 SelectStyleOption(GaugeAnimationComboBox, _settingsStore.Config.Style.GaugeAnimation);
                 _selectedGaugeColor = ParseGaugeColor(_settingsStore.Config.Style.GaugeColor);
@@ -373,6 +483,7 @@ public sealed partial class MainWindow : Window
                 UpdateGaugeColorButton(_selectedGaugeColor);
             });
         ApplyStylePreview();
+        StyleView.ScrollViewer.ChangeView(0, 0, null, disableAnimation: true);
         RootLayout.Focus(FocusState.Programmatic);
     }
 
@@ -401,10 +512,12 @@ public sealed partial class MainWindow : Window
         }
 
         CloseAuxiliaryWindows();
+        ApplyMiniMode(ReferenceEquals(visibleView, MiniView));
         beforeShow?.Invoke();
         foreach (var view in new FrameworkElement[]
                  {
                      HudView,
+                     MiniView,
                      SessionsView,
                      CreditsView,
                      StyleView,
@@ -453,6 +566,11 @@ public sealed partial class MainWindow : Window
 
     private void ApplyInitialWindowSize()
     {
+        if (_isMiniMode)
+        {
+            ResizeClientToEffectiveSize(220, MiniView.ClientHeight);
+            return;
+        }
         if (!TryRestoreWindowSize())
         {
             ResizeForCurrentView();
@@ -491,7 +609,7 @@ public sealed partial class MainWindow : Window
     private void RootLayout_SizeChanged(object sender, SizeChangedEventArgs args)
     {
         _sidebarController.UpdateSideBarHeight();
-        if (!_hasAppliedInitialWindowSize)
+        if (!_hasAppliedInitialWindowSize || _isMiniMode)
         {
             return;
         }
@@ -658,6 +776,7 @@ public sealed partial class MainWindow : Window
 
     private void CloseAuxiliaryWindows()
     {
+        MiniView.HideExitAction();
         var appUpdatePrompt = _appUpdatePromptWindow;
         _appUpdatePromptWindow = null;
         appUpdatePrompt?.Close();
@@ -825,7 +944,8 @@ public sealed partial class MainWindow : Window
                 GaugeAnimationComboBox,
                 StyleConfig.DefaultGaugeAnimation);
         });
-        ShowHudView();
+        if (_settingsStore.Config.Window.MiniMode) ShowMiniView();
+        else ShowHudView();
     }
 
     private void CloseGaugeColorWindow(bool discardPendingColor = true)
@@ -945,6 +1065,9 @@ public sealed partial class MainWindow : Window
         GaugeColorLabelText.Text = Text("Gauge color", "\uAC8C\uC774\uC9C0 \uC0C9\uC0C1");
         GaugeAnimationLabelText.Text = Text("Animation", "\uC560\uB2C8\uBA54\uC774\uC158");
         SaveStyleButton.Content = Text("Save", "\uC800\uC7A5");
+        StyleView.MiniModeToggle.SetLabel(Text("Mini mode", "미니 모드"));
+
+
         _settingsController.ApplyLanguage(Text);
         ApplyStyleTooltips();
         UpdateSessionSortToggleAppearance();
@@ -1009,6 +1132,29 @@ public sealed partial class MainWindow : Window
             Text("5 hours", "5\uC2DC\uAC04"),
             Text("Weekly", "\uC8FC\uAC04"));
         HudView.SetFastTierAppearance(_isFastServiceTier);
+        var tokenUsage = snapshot?.TokenUsage;
+        var contextPercent = SessionListViewModelFactory.TokenContextPercent(tokenUsage);
+        var contextSummary = UnknownText;
+        if (contextPercent is { } percent)
+        {
+            contextSummary = $"{percent:0.#}%";
+        }
+        var currentTokens = tokenUsage?.Last ?? tokenUsage?.Total;
+        static string ShortTokens(long value) => value >= 1000
+            ? $"{value / 1000d:0}k" : $"{value:0}";
+        var contextLimit = tokenUsage?.ModelContextWindow is > 0
+            ? ShortTokens(tokenUsage.ModelContextWindow.Value) : UnknownText;
+        var usedTokens = currentTokens is not null
+            ? ShortTokens(Math.Max(0L, currentTokens.TotalTokens))
+            : UnknownText;
+        var contextDetails = $"{usedTokens} / {contextLimit}";
+        MiniView.Bind(hud, Text("5 hours", "5시간"), Text("Weekly", "주간"),
+            snapshot?.ActiveModel?.DisplayName ?? hud.Header, contextSummary, contextDetails);
+        if (_isMiniMode && _miniClientHeight != MiniView.ClientHeight)
+        {
+            _miniClientHeight = MiniView.ClientHeight;
+            ResizeClientToEffectiveSize(220, _miniClientHeight);
+        }
         _gaugeAnimator.SetPrimaryTargets(hud.Current.TargetValue, hud.Weekly.TargetValue);
         UpdateSessionUsageView(snapshot?.Sessions);
         ApplyProgressBarTheme();

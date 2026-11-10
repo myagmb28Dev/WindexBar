@@ -73,7 +73,7 @@ internal static class CodexModelNaming
             "xhigh" => "XHigh",
             "high" => "High",
             "medium" => "Medium",
-            "low" => "Low",
+            "low" => "Light",
             "minimal" => "Minimal",
             "none" => "None",
             _ => null

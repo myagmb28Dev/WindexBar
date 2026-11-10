@@ -3,7 +3,10 @@ using WindexBar.Core.Providers.Codex;
 
 namespace WindexBar.Core.Presentation;
 
-public sealed record GaugeWindowDisplay(string Percent, string Detail, double TargetValue, bool IsVisible);
+public sealed record GaugeWindowDisplay(string Percent, string Detail, double TargetValue, bool IsVisible)
+{
+    public DateTimeOffset? ResetsAt { get; init; }
+}
 
 public sealed record HudDisplayModel(
     string Header,
@@ -62,7 +65,10 @@ public static class HudDisplayModelFactory
         var detail = IsKorean(language)
             ? $"{window.UsedPercent:0.#}% 사용{reset}"
             : $"Used {window.UsedPercent:0.#}%{reset}";
-        return new GaugeWindowDisplay($"{window.RemainingPercent:0.#}%", detail, window.RemainingPercent, true);
+        return new GaugeWindowDisplay($"{window.RemainingPercent:0.#}%", detail, window.RemainingPercent, true)
+        {
+            ResetsAt = window.ResetsAt
+        };
     }
 
     private static string FormatResetDescription(DateTimeOffset resetsAt, string language, DateTimeOffset now)

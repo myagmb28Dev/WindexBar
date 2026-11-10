@@ -93,7 +93,7 @@ public sealed class TrayIconService : IDisposable
         LogMessage("ShowStatusWindow requested.");
         TryShowWindow(window =>
         {
-            window.ShowHudView();
+            if (!window.IsMiniMode) window.ShowHudView();
             var status = WindowCloseBehavior.Show(window);
             LogMessage($"WindexBar window show requested for {status}.");
         });
