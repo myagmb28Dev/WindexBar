@@ -22,7 +22,7 @@ internal sealed class StyleViewControl : UserControl
         };
         root.Children.Add(ScrollViewer);
 
-        var content = new StackPanel { Spacing = 10 };
+        var content = new StackPanel { Spacing = 6 };
         ScrollViewer.Content = content;
 
         TitleText = new TextBlock
@@ -46,7 +46,8 @@ internal sealed class StyleViewControl : UserControl
         ThicknessLabelText = AddOptionRow(content, "Gauge thickness", ThicknessComboBox);
         ColorButton = new Button
         {
-            MinWidth = 112,
+            MinWidth = 0, MinHeight = 24, Height = 24, FontSize = 11,
+            Padding = new Thickness(8, 0, 8, 0),
             HorizontalAlignment = HorizontalAlignment.Right
         };
         ColorLabelText = AddOptionRow(content, "Gauge color", ColorButton);
@@ -55,6 +56,11 @@ internal sealed class StyleViewControl : UserControl
             ("Fast", "fast"),
             ("Off", "off"));
         AnimationLabelText = AddOptionRow(content, "Animation", AnimationComboBox);
+
+        MiniModeToggle = new MiniModeIndicator();
+        MiniModeToggle.SetLabel("Mini mode");
+        content.Children.Add(FeatureViewHelpers.CreateDivider());
+        content.Children.Add(MiniModeToggle);
 
         var buttons = new Grid { ColumnSpacing = 6 };
         buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -79,6 +85,7 @@ internal sealed class StyleViewControl : UserControl
     public ComboBox AnimationComboBox { get; }
     public Button ColorButton { get; }
     public Button SaveButton { get; }
+    public MiniModeIndicator MiniModeToggle { get; }
     public GaugeBar PreviewGauge { get; }
 
     private static ComboBox CreateComboBox(params (string Label, string Value)[] options)
@@ -86,7 +93,8 @@ internal sealed class StyleViewControl : UserControl
         var comboBox = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Right,
-            MinWidth = 112
+            MinWidth = 0, MinHeight = 24, Height = 24, FontSize = 11,
+            Padding = new Thickness(8, 0, 24, 0)
         };
         foreach (var option in options)
         {
@@ -97,12 +105,11 @@ internal sealed class StyleViewControl : UserControl
 
     private static TextBlock AddOptionRow(StackPanel root, string label, FrameworkElement control)
     {
-        var row = new Grid { ColumnSpacing = 8 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var labelText = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+        var row = new StackPanel { Spacing = 2 };
+        var labelText = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
         row.Children.Add(labelText);
-        Grid.SetColumn(control, 1);
+        control.HorizontalAlignment = HorizontalAlignment.Stretch;
+        control.MinWidth = 0;
         row.Children.Add(control);
         root.Children.Add(row);
         return labelText;

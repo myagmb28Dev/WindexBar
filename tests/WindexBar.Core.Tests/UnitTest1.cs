@@ -1162,7 +1162,7 @@ public sealed class CodexSessionStateReaderTests
         Assert.NotNull(selection);
         Assert.Equal("gpt-5.4", selection!.Model);
         Assert.Equal("low", selection.ReasoningEffort);
-        Assert.Equal("GPT-5.4 Low", selection.DisplayName);
+        Assert.Equal("GPT-5.4 Light", selection.DisplayName);
     }
 
     [Fact]

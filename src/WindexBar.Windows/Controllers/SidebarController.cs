@@ -170,6 +170,7 @@ public sealed class SidebarController : IDisposable
     public bool IsSideBarHoverRevealEnabled => _settingsStore.Config.Sidebar.ShowOnHover;
 
     public bool IsSideBarVisible => _isSideBarPinned || _isSideBarHoverVisible;
+    public bool IsSuppressed { get; set; }
 
     public void ApplySideBarLayout()
     {
@@ -180,7 +181,7 @@ public sealed class SidebarController : IDisposable
             _sideBarPopup.XamlRoot = _rootLayout.XamlRoot;
         }
 
-        var isWindowVisible = WindowCloseBehavior.IsVisible(_window);
+        var isWindowVisible = !IsSuppressed && WindowCloseBehavior.IsVisible(_window);
         var shouldOpenSideBar = isVisible && isWindowVisible;
         if (_sideBarPopup.IsOpen != shouldOpenSideBar)
         {
@@ -207,6 +208,7 @@ public sealed class SidebarController : IDisposable
 
     public void ToggleSideBar()
     {
+        if (IsSuppressed) return;
         if (IsSideBarHoverRevealEnabled)
         {
             ShowModeLockedNotice(

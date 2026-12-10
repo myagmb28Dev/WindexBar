@@ -125,6 +125,9 @@ public sealed class SidebarConfig
 
 public sealed class WindowConfig
 {
+    [JsonPropertyName("miniMode")]
+    public bool MiniMode { get; set; }
+
     private const double MinimumClientWidth = 160;
     private const double MinimumClientHeight = 100;
     private const double MaximumClientDimension = 10_000;

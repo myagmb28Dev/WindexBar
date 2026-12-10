@@ -63,14 +63,9 @@ internal sealed class GaugeAnimator : IDisposable
 
     public void SetPrimaryTargets(double current, double weekly)
     {
-        if (_primaryBars.Count > 0)
+        for (var index = 0; index < _primaryBars.Count; index++)
         {
-            _primaryBars[0].TargetValue = current;
-        }
-
-        if (_primaryBars.Count > 1)
-        {
-            _primaryBars[1].TargetValue = weekly;
+            _primaryBars[index].TargetValue = index % 2 == 0 ? current : weekly;
         }
     }
 
